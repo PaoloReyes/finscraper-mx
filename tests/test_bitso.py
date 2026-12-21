@@ -150,3 +150,23 @@ def test_no_base_withdrawals_means_no_vault_reads():
     rpc = fake_rpc({})
     provider(client=fake_api(withdrawals=WITHDRAWALS[1:]), rpc_client=rpc).fetch_balances()
     assert rpc.calls == []
+
+
+@pytest.mark.parametrize("refusal", [
+    httpx.Response(401, json={"success": False, "error": {"code": "0201", "message": "Invalid Nonce or Credentials"}}),
+    httpx.Response(500, text="<html>error</html>"),
+    httpx.Response(200, json={"success": True, "payload": "unexpected"}),
+])
+def test_any_withdrawals_refusal_skips_vaults_and_still_reads_coins(refusal):
+    base = fake_api()
+
+    def handler(request):
+        if request.url.path == "/v3/withdrawals/":
+            return refusal
+        return base.get(request.url.path, params=request.url.params, headers=request.headers)
+
+    rpc = fake_rpc({MXNB_VAULT: 4_000_000_000})
+    client = httpx.Client(transport=httpx.MockTransport(handler), base_url="https://api.bitso.com")
+    accounts = {b.account for b in provider(client=client, rpc_client=rpc).fetch_balances()}
+    assert accounts == {"MXN", "BTC", "ATOM"}
+    assert rpc.calls == []

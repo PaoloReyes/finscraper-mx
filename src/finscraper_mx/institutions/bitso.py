@@ -8,7 +8,9 @@ bridges itself having an MXN market. The peso stablecoin MXNB has no market and 
 Bitso Vaults (Bóvedas) are not in Bitso's API: the coins move to a wallet in the user's name on Base and
 are deposited into Morpho vaults. The provider finds that wallet among the account's Base withdrawals
 (which needs the key's "Ver información de cuenta" permission, or pass `vault_address=`) and reads each
-vault position on-chain, interest included. Without either, vaults are skipped.
+vault position on-chain, interest included. Vaults are optional: when the withdrawals can't be listed (any
+error, e.g. a key without that permission) or none went to Base, they are skipped and the coins still read,
+and an empty vault simply has no line.
 """
 from __future__ import annotations
 
@@ -34,7 +36,6 @@ VAULTS = {
     "0x39e18c066187c83e860801befe45ae8ecd021575": ("USDC", "usd"),
 }
 BALANCE_OF, CONVERT_TO_ASSETS, ASSET, DECIMALS = "0x70a08231", "0x07a2d13a", "0x38d52e0f", "0x313ce567"
-NO_PERMISSION = "0202"
 
 
 class Bitso(Provider):
@@ -95,14 +96,14 @@ class Bitso(Provider):
             return {self._vault_address.lower()}
         try:
             withdrawals = self._get("/v3/withdrawals/?limit=100", auth=True)
-        except FinscraperError as error:
-            if NO_PERMISSION in str(error):
-                return set()  # the key can't see withdrawals: vaults are skipped
-            raise
+        except (FinscraperError, httpx.HTTPStatusError, ValueError):
+            return set()  # withdrawals can't be listed (no permission, or any other refusal): vaults are skipped
+        if not isinstance(withdrawals, list):
+            return set()
         return {
             w["details"]["withdrawal_address"].lower()
             for w in withdrawals
-            if w.get("network") == "base" and (w.get("details") or {}).get("withdrawal_address")
+            if isinstance(w, dict) and w.get("network") == "base" and (w.get("details") or {}).get("withdrawal_address")
         }
 
     def _vault_positions(self) -> list[tuple[str, str, Decimal]]:

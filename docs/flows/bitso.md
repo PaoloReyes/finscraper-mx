@@ -63,8 +63,9 @@ withdrawal) to a wallet in the user's name on Base, which deposits it into a Mor
 The provider takes the wallet from `vault_address`, or else from the destination of the account's Base
 withdrawals, reads its vault shares with `balanceOf`, and converts them with `convertToAssets`, so the
 amount includes the interest earned. Each position is one `Balance` named `Bóveda MXNB` / `Bóveda USDC`,
-`kind` `investment`. If the key can't list withdrawals (error `0202`) and no `vault_address` is given,
-vaults are skipped.
+`kind` `investment`. Vaults are optional and never fail the read on their own: if the withdrawals can't
+be listed (error `0202`, or any other refusal) and no `vault_address` is given, vaults are skipped, and a
+vault with nothing in it has no line (so a vault line can appear and disappear as money moves in and out).
 
 ### Caveats
 
