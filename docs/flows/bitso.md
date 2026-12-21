@@ -65,7 +65,7 @@ withdrawals, reads its vault shares with `balanceOf`, and converts them with `co
 amount includes the interest earned. Each position is one `Balance` named `Bóveda MXNB` / `Bóveda USDC`,
 `kind` `investment`. Vaults are optional and never fail the read on their own: if the withdrawals can't
 be listed (error `0202`, or any other refusal) and no `vault_address` is given, vaults are skipped, and a
-vault with nothing in it has no line (so a vault line can appear and disappear as money moves in and out).
+vault with less than $1 MXN in it (nothing, or the centavo of interest left after emptying it) has no line (so a vault line can appear and disappear as money moves in and out).
 
 ### Caveats
 

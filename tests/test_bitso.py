@@ -170,3 +170,10 @@ def test_any_withdrawals_refusal_skips_vaults_and_still_reads_coins(refusal):
     accounts = {b.account for b in provider(client=client, rpc_client=rpc).fetch_balances()}
     assert accounts == {"MXN", "BTC", "ATOM"}
     assert rpc.calls == []
+
+
+def test_a_vault_with_only_dust_left_has_no_line():
+    # 4,000 shares = 0.01 MXNB: the centavo left after emptying the vault
+    rpc = fake_rpc({MXNB_VAULT: 4_000})
+    accounts = {b.account for b in provider(client=fake_api(withdrawals=WITHDRAWALS), rpc_client=rpc).fetch_balances()}
+    assert "Bóveda MXNB" not in accounts

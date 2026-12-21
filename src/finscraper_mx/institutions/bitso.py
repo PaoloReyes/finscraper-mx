@@ -10,7 +10,7 @@ are deposited into Morpho vaults. The provider finds that wallet among the accou
 (which needs the key's "Ver información de cuenta" permission, or pass `vault_address=`) and reads each
 vault position on-chain, interest included. Vaults are optional: when the withdrawals can't be listed (any
 error, e.g. a key without that permission) or none went to Base, they are skipped and the coins still read,
-and an empty vault simply has no line.
+and an empty vault (under $1 MXN, the leftover after emptying it) simply has no line.
 """
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ QUOTE = "mxn"                      # value everything in Mexican pesos
 BRIDGES = ("usd", "usdt", "btc")  # tried in order when there is no direct MXN market
 PEGGED = {"mxnb"}                 # MXN stablecoins, redeemable 1:1 for pesos
 CENT = Decimal("0.01")
+VAULT_DUST = Decimal("1.00")       # a vault position worth less than this (MXN) is left over dust: no line
 
 BASE_RPC = "https://mainnet.base.org"
 # Bitso Vaults (Morpho Vault V2 on Base) -> label and the Bitso currency their asset is valued as.
@@ -74,12 +75,15 @@ class Bitso(Provider):
             for currency, amount in self._holdings().items()
         ]
         for label, currency, amount in self._vault_positions():
+            value = (amount * self._price_mxn(currency)).quantize(CENT)
+            if value < VAULT_DUST:
+                continue  # e.g. the centavo of interest left after emptying a vault
             balances.append(
                 Balance(
                     institution=self.id,
                     account=f"Bóveda {label}",
                     kind=AccountKind.INVESTMENT,
-                    amount=(amount * self._price_mxn(currency)).quantize(CENT),
+                    amount=value,
                     currency=QUOTE.upper(),
                 )
             )
