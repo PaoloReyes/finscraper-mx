@@ -138,7 +138,30 @@ ACCOUNTS_RESPONSE = _grpc_frame(
 )
 
 
-def fake_api(accounts_body: bytes = ACCOUNTS_RESPONSE, auth_body: bytes = AUTH_RESPONSE):
+# GetPymeAccounts (Empresa profile): f1 = { repeated f1 = envelope, f2 = total }
+# envelope f1 = Cuenta Empresa (balance f4), f2 = Apartado (f4), f3 = Ahorro (f5); name in f3
+def _pyme(total: str, cuenta: str, apartado: str, ahorro: str) -> bytes:
+    return _grpc_frame(
+        _ld(
+            1,
+            _msg(
+                _ld(1, _ld(1, _msg(_ld(2, b"646100000000000010"), _ld(3, b"Cuenta Empresa"), _ld(4, _money(cuenta))))),
+                _ld(1, _ld(2, _msg(_ld(3, b"Apartado"), _ld(4, _money(apartado))))),
+                _ld(1, _ld(3, _msg(_ld(3, b"Ahorro Empresa Flexible"), _ld(4, b"15"), _ld(5, _money(ahorro)), _ld(6, _money("0"))))),
+                _ld(2, _money(total)),
+            ),
+        )
+    )
+
+
+PYME_RESPONSE = _pyme("1500.25", "100.00", "0.25", "1400.00")
+
+
+def fake_api(
+    accounts_body: bytes = ACCOUNTS_RESPONSE,
+    auth_body: bytes = AUTH_RESPONSE,
+    pyme_body: bytes = PYME_RESPONSE,
+):
     def handler(request: httpx.Request) -> httpx.Response:
         headers = {"content-type": "application/grpc"}
         if request.url.path.endswith("/Auth"):
@@ -147,6 +170,8 @@ def fake_api(accounts_body: bytes = ACCOUNTS_RESPONSE, auth_body: bytes = AUTH_R
             return httpx.Response(200, headers=headers, content=accounts_body)
         if request.url.path.endswith("/GetInvestPlatformMainWidgets"):
             return httpx.Response(200, headers=headers, content=INVEST_RESPONSE)
+        if request.url.path.endswith("/GetPymeAccounts"):
+            return httpx.Response(200, headers=headers, content=pyme_body)
         return httpx.Response(404)
 
     return httpx.Client(
@@ -214,8 +239,8 @@ def test_credit_card_not_reported():
     # the primary Mastercard (envelope f1) is intentionally left out.
     accounts = [b.account for b in build().fetch_balances()]
     assert "*1234" not in accounts
-    # Cuenta + pocket + Plata Acciones
-    assert len(accounts) == 3
+    # Cuenta + pocket + Plata Acciones (+ the three Empresa accounts)
+    assert len([a for a in accounts if not a.startswith("Empresa")]) == 3
 
 
 def test_identity_read_from_auth_blob():
@@ -287,3 +312,34 @@ def test_rate_falls_back_and_refuses_implausible(monkeypatch):
     _fx(monkeypatch, [{"success": True, "payload": {"last": "50.46"}}, {"rates": {}}])
     with pytest.raises(LayoutChanged):
         _bare()._usd_to_mxn()
+
+
+# ---------------------------------------------------------------------------
+# Empresa (business profile)
+# ---------------------------------------------------------------------------
+
+
+def test_reads_empresa_accounts():
+    by_name = {b.account: b for b in build().fetch_balances()}
+    assert by_name["Empresa · Cuenta Empresa"].kind is AccountKind.CHECKING
+    assert by_name["Empresa · Cuenta Empresa"].amount == Decimal("100.00")
+    assert by_name["Empresa · Apartado"].amount == Decimal("0.25")
+    ahorro = by_name["Empresa · Ahorro Empresa Flexible"]
+    assert ahorro.kind is AccountKind.SAVINGS
+    assert ahorro.amount == Decimal("1400.00")
+    assert ahorro.currency == "MXN"
+    # the personal accounts are still there, unprefixed
+    assert by_name["Cuenta"].amount == Decimal("1240.00")
+
+
+def test_no_empresa_profile_adds_nothing():
+    balances = build(client=fake_api(pyme_body=b"")).fetch_balances()
+    assert not [b for b in balances if b.account.startswith("Empresa")]
+
+
+def test_empresa_total_mismatch_is_best_effort():
+    client = fake_api(pyme_body=_pyme("9999.00", "100.00", "0.25", "1400.00"))
+    with pytest.warns(UserWarning, match="Empresa accounts skipped"):
+        balances = build(client=client).fetch_balances()
+    assert not [b for b in balances if b.account.startswith("Empresa")]
+    assert {"Cuenta", "My Pocket", "Plata Acciones"} <= {b.account for b in balances}

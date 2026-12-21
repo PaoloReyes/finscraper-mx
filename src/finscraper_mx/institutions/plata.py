@@ -7,7 +7,9 @@ opaque device-signed login blob. The blob cannot be reconstructed off-device, so
 this provider **replays the captured Auth request verbatim** to mint a fresh
 session token on each run, then reads the Cuenta and savings/investment pockets
 from ``AccountService/GetAccounts`` and the Plata Acciones brokerage portfolio
-from ``InvestWidgetsService/GetInvestPlatformMainWidgets``. Everything is reported
+from ``InvestWidgetsService/GetInvestPlatformMainWidgets``, plus the business
+(Empresa) profile's accounts from ``AccountService/GetPymeAccounts``, which the
+same session token reads. Everything is reported
 in MXN; the Acciones portfolio is natively in USD and is converted at the
 live USD/MXN rate (Bitso's usd_mxn ticker; the ECB's via Frankfurter as fallback;
 overridable via ``usd_mxn_rate``), refused unless it lies within 10-35.
@@ -70,6 +72,9 @@ _AUTH_PATH = "/client.diftech.platform.auth.v2.AuthFlowService/Auth"
 _ACCOUNTS_PATH = (
     "/client.diftech.processing.papi.gateway.api.accounts.v1.AccountService/GetAccounts"
 )
+_PYME_ACCOUNTS_PATH = (
+    "/client.diftech.pymeproduct.gateway.mobile.accounts.v1.AccountService/GetPymeAccounts"
+)
 _INVEST_PATH = (
     "/client.diftech.invest.gateway.widgets.v1.InvestWidgetsService"
     "/GetInvestPlatformMainWidgets"
@@ -108,6 +113,16 @@ _WRAP_INVESTMENT = 6
 # (principal field, accrued-interest field) inside each account body
 _CUENTA_PRINCIPAL, _CUENTA_INTEREST = 9, 10
 _INVESTMENT_PRINCIPAL, _INVESTMENT_INTEREST = 7, 8
+
+# GetPymeAccounts (the business "Empresa" profile, same login and session token):
+# payload f1 = { repeated f1 = account envelope, f2 = total (Money) }. Each envelope
+# wraps its body under one field, and every body has its name in f3. The balance
+# field differs by kind: f1 = Cuenta Empresa (balance f4), f2 = Apartado (f4),
+# f3 = Ahorro Empresa (f5). Empresa balances are reported with this prefix so they
+# never collide with a personal pocket of the same name.
+_PYME_BALANCE_FIELD = {1: 4, 2: 4, 3: 5}
+_PYME_KIND = {1: AccountKind.CHECKING, 2: AccountKind.SAVINGS, 3: AccountKind.SAVINGS}
+PYME_PREFIX = "Empresa · "
 
 
 # ---------------------------------------------------------------------------
@@ -274,6 +289,10 @@ class Plata(Provider):
         portfolio (its USD value converted to MXN at the live rate). All
         amounts are in MXN.
 
+        A business (Empresa) profile in the same app adds its accounts, each named
+        ``"Empresa · <name>"`` (e.g. ``"Empresa · Ahorro Empresa Flexible"``); a user
+        with no Empresa profile gets none. This read is best-effort too.
+
         The Plata Acciones read is wrapped **best-effort**: the brokerage widget
         is a separate gateway, and a hiccup there must not block the core
         balances, so if it fails the account is omitted and a
@@ -289,6 +308,10 @@ class Plata(Provider):
             balances += self._read_investment_portfolio(token)
         except (SessionExpired, LayoutChanged, httpx.HTTPError) as exc:
             warnings.warn(f"plata: Plata Acciones skipped ({exc})", stacklevel=2)
+        try:
+            balances += self._read_pyme_accounts(token)
+        except (SessionExpired, LayoutChanged, httpx.HTTPError) as exc:
+            warnings.warn(f"plata: Empresa accounts skipped ({exc})", stacklevel=2)
         return balances
 
     # ------------------------------------------------------------------
@@ -377,6 +400,53 @@ class Plata(Provider):
             balances.extend(self._account_balances(envelope))
         if not balances:
             raise LayoutChanged("plata: no accounts found in GetAccounts response")
+        return balances
+
+    def _read_pyme_accounts(self, token: str) -> list[Balance]:
+        """Read the business (Empresa) profile's accounts; [] when there is none."""
+        resp = self._client.post(
+            _PYME_ACCOUNTS_PATH, headers=self._headers(token), content=_grpc_frame(_EMPTY_MSG)
+        )
+        if resp.status_code in (401, 403):
+            raise SessionExpired("plata: session token rejected (401/403)")
+        resp.raise_for_status()
+        if len(resp.content) < 5:  # trailers-only answer: no business profile
+            return []
+
+        payload = _grpc_unframe(resp.content, "GetPymeAccounts response")
+        try:
+            wrapper = _parse_message(_parse_message(payload)[1][0])
+        except (KeyError, IndexError) as exc:
+            raise LayoutChanged("plata: unexpected GetPymeAccounts response shape") from exc
+
+        balances: list[Balance] = []
+        for envelope in wrapper.get(1, []):
+            env = _parse_message(envelope)
+            for wrap, field in _PYME_BALANCE_FIELD.items():
+                if wrap not in env:
+                    continue
+                body = _parse_message(env[wrap][0])
+                try:
+                    name = body[3][0].decode("utf-8")
+                except (KeyError, IndexError, UnicodeDecodeError) as exc:
+                    raise LayoutChanged("plata: Empresa account without a name") from exc
+                amount = _money(body[field][0]) if field in body else Decimal("0.00")
+                balances.append(
+                    Balance(
+                        institution=self.id,
+                        account=PYME_PREFIX + name,
+                        kind=_PYME_KIND[wrap],
+                        amount=amount,
+                        currency="MXN",
+                    )
+                )
+        if 2 in wrapper:  # the profile's total: the accounts must add up to it
+            total = _money(wrapper[2][0])
+            found = sum((b.amount for b in balances), Decimal("0.00"))
+            if found != total:
+                raise LayoutChanged(
+                    f"plata: Empresa accounts add up to {found}, but Plata's total is {total}"
+                )
         return balances
 
     def _read_investment_portfolio(self, token: str) -> list[Balance]:

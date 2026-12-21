@@ -66,6 +66,9 @@ sequenceDiagram
   P->>G: GET api.bitso.com/v3/ticker/?book=usd_mxn (Frankfurter ECB if down)
   G-->>P: live USD/MXN rate
   Note over P: Acciones USD value x rate to MXN
+  P->>S: POST pymeproduct AccountService/GetPymeAccounts (same token)
+  S-->>P: Empresa (business profile) accounts, or nothing
+  Note over P: each named "Empresa · name", checked against the profile total
   P-->>C: list of Balance, all in MXN
 ```
 
@@ -90,6 +93,23 @@ are debit + investment only) but its shape is kept here so it is easy to re-add.
 the portfolio; its total is a `Money` at `f1 → f1 → f1 → f3`, in **USD**. To keep every balance in MXN the
 provider converts it at the live USD/MXN rate from Bitso's public ticker (`api.bitso.com/v3/ticker/?book=usd_mxn`, JSON), with the day's ECB rate from Frankfurter as a fallback, refused outside 10-35. Google Finance's quote page, scraped before, was sometimes misread (the Dow's daily change taken for the rate). Pass
 `usd_mxn_rate=` to override the rate (and to avoid the network, as the tests do).
+
+**Empresa (business profile).** A Plata Empresa profile lives in the same app and login: the same session
+token reads it from `client.diftech.pymeproduct.gateway.mobile.accounts.v1.AccountService/GetPymeAccounts`
+(empty request; found 2026-12-20, app 2.17.0). It returns `f1 = {repeated f1 = envelope, f2 = total Money}`;
+each envelope wraps its body under one field, with the account's name in `f3`:
+
+| Envelope | Product | Kind | Balance |
+|---|---|---|---|
+| `f1` | Cuenta Empresa (debit; CLABE `f2`, cards under `f8`) | `checking` | `f4` |
+| `f2` | Apartado | `savings` | `f4` |
+| `f3` | Ahorro Empresa (term savings; rate `f10`, tiers `f19`) | `savings` | `f5` |
+
+Each is reported as `"Empresa · <name>"` (e.g. `Empresa · Ahorro Empresa Flexible`) so it never collides
+with a personal pocket. The accounts must add up to the total `f2`; if not, the shape has changed and the
+Empresa accounts are skipped with a warning. A trailers-only (empty) answer means no Empresa profile. The
+read is best-effort, like Plata Acciones. `ProfileSwitchingService/GetProfilesList` lists both profiles
+with their totals; the app needs no profile switch call to read either one.
 
 ## Notes
 

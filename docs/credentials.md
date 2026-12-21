@@ -396,6 +396,9 @@ when Plata rotates the device key (logging out, reinstalling or switching phones
 **Note:** Plata Acciones is held in USD and converted to MXN at the live rate from Bitso's public usd_mxn ticker (the ECB's via Frankfurter as fallback). In Python,
 `usd_mxn_rate=` fixes the rate instead.
 
+**Note:** a Plata Empresa (business) profile in the same app needs no other capture: the same login reads
+it, and its accounts come back named `Empresa · <name>`.
+
 ## skandia
 
 **Fields:** `username` = your **CURP** (18 characters), `password` = your **6-digit PIN**. These are the

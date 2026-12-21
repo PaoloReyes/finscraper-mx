@@ -64,7 +64,7 @@ flowchart TD
 | `mercado_pago` | `token`, `session_id`, `device_id` | **mitmproxy capture** of the app session | Saldo, Apartados, Cripto |
 | `mifel` | `username`, `password` | your login (Keycloak password grant) | accounts + Caja |
 | `openbank` | `username`, `password`, `device_uuid` | your login + `device_uuid` from a **mitmproxy capture** (Android, patched APK) | checking, savings, investment |
-| `plata` | `auth_request`, `installation_id` | **mitmproxy capture** of the app's Auth call | Cuenta, pockets, Acciones |
+| `plata` | `auth_request`, `installation_id` | **mitmproxy capture** of the app's Auth call | Cuenta, pockets, Acciones, Empresa accounts |
 | `skandia` | `username`, `password` | your login (CURP + PIN) | Fondo de Ahorro |
 
 Detailed per-provider call flows: [`docs/flows/bitso.md`](docs/flows/bitso.md) ·
