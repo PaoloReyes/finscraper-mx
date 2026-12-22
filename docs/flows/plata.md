@@ -103,10 +103,12 @@ each envelope wraps its body under one field, with the account's name in `f3`:
 |---|---|---|---|
 | `f1` | Cuenta Empresa (debit; CLABE `f2`, cards under `f8`) | `checking` | `f4` |
 | `f2` | Apartado | `savings` | `f4` |
-| `f3` | Ahorro Empresa (term savings; rate `f10`, tiers `f19`) | `savings` | `f5` |
+| `f3` | Ahorro Empresa (term savings; rate `f10`, tiers `f19`) | `savings` | `f5` + accrued interest `f6` − tax to withhold `f8` |
 
 Each is reported as `"Empresa · <name>"` (e.g. `Empresa · Ahorro Empresa Flexible`) so it never collides
-with a personal pocket. The accounts must add up to the total `f2`; if not, the shape has changed and the
+with a personal pocket. The Ahorro's value is what the app shows: its balance plus the interest accrued but not
+yet paid, minus the ISR to be withheld from it (`f7` and `f9` are further Money fields, seen at 0). The balances
+(without interest or tax) must add up to the total `f2`; if not, the shape has changed and the
 Empresa accounts are skipped with a warning. A trailers-only (empty) answer means no Empresa profile. The
 read is best-effort, like Plata Acciones. `ProfileSwitchingService/GetProfilesList` lists both profiles
 with their totals; the app needs no profile switch call to read either one.

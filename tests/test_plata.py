@@ -140,21 +140,23 @@ ACCOUNTS_RESPONSE = _grpc_frame(
 
 # GetPymeAccounts (Empresa profile): f1 = { repeated f1 = envelope, f2 = total }
 # envelope f1 = Cuenta Empresa (balance f4), f2 = Apartado (f4), f3 = Ahorro (f5); name in f3
-def _pyme(total: str, cuenta: str, apartado: str, ahorro: str) -> bytes:
+def _pyme(total: str, cuenta: str, apartado: str, ahorro: str, interest: str = "0", tax: str = "0") -> bytes:
     return _grpc_frame(
         _ld(
             1,
             _msg(
                 _ld(1, _ld(1, _msg(_ld(2, b"646100000000000010"), _ld(3, b"Cuenta Empresa"), _ld(4, _money(cuenta))))),
                 _ld(1, _ld(2, _msg(_ld(3, b"Apartado"), _ld(4, _money(apartado))))),
-                _ld(1, _ld(3, _msg(_ld(3, b"Ahorro Empresa Flexible"), _ld(4, b"15"), _ld(5, _money(ahorro)), _ld(6, _money("0"))))),
+                _ld(1, _ld(3, _msg(_ld(3, b"Ahorro Empresa Flexible"), _ld(4, b"15"), _ld(5, _money(ahorro)),
+                                    _ld(6, _money(interest)), _ld(7, _money("0")), _ld(8, _money(tax)), _ld(9, _money("0"))))),
                 _ld(2, _money(total)),
             ),
         )
     )
 
 
-PYME_RESPONSE = _pyme("1500.25", "100.00", "0.25", "1400.00")
+# Ahorro: balance 1400.00 + accrued interest 20.50 - tax to withhold 1.25; the total is balances only
+PYME_RESPONSE = _pyme("1500.25", "100.00", "0.25", "1400.00", interest="20.50", tax="1.25")
 
 
 def fake_api(
@@ -326,7 +328,7 @@ def test_reads_empresa_accounts():
     assert by_name["Empresa · Apartado"].amount == Decimal("0.25")
     ahorro = by_name["Empresa · Ahorro Empresa Flexible"]
     assert ahorro.kind is AccountKind.SAVINGS
-    assert ahorro.amount == Decimal("1400.00")
+    assert ahorro.amount == Decimal("1419.25")  # 1400.00 + 20.50 interest - 1.25 tax
     assert ahorro.currency == "MXN"
     # the personal accounts are still there, unprefixed
     assert by_name["Cuenta"].amount == Decimal("1240.00")

@@ -118,9 +118,13 @@ _INVESTMENT_PRINCIPAL, _INVESTMENT_INTEREST = 7, 8
 # payload f1 = { repeated f1 = account envelope, f2 = total (Money) }. Each envelope
 # wraps its body under one field, and every body has its name in f3. The balance
 # field differs by kind: f1 = Cuenta Empresa (balance f4), f2 = Apartado (f4),
-# f3 = Ahorro Empresa (f5). Empresa balances are reported with this prefix so they
-# never collide with a personal pocket of the same name.
+# f3 = Ahorro Empresa (f5). The profile total f2 is the sum of those balances.
+# The Ahorro also carries the interest accrued but not yet paid (f6) and the ISR
+# to be withheld from it (f8); its real value, as the app shows it, is
+# balance + accrued interest - tax to withhold. Empresa balances are reported with
+# this prefix so they never collide with a personal pocket of the same name.
 _PYME_BALANCE_FIELD = {1: 4, 2: 4, 3: 5}
+_PYME_ACCRUED = {3: (6, 8)}  # wrap -> (accrued interest field, tax-to-withhold field)
 _PYME_KIND = {1: AccountKind.CHECKING, 2: AccountKind.SAVINGS, 3: AccountKind.SAVINGS}
 PYME_PREFIX = "Empresa · "
 
@@ -420,6 +424,7 @@ class Plata(Provider):
             raise LayoutChanged("plata: unexpected GetPymeAccounts response shape") from exc
 
         balances: list[Balance] = []
+        principals = Decimal("0.00")
         for envelope in wrapper.get(1, []):
             env = _parse_message(envelope)
             for wrap, field in _PYME_BALANCE_FIELD.items():
@@ -431,6 +436,12 @@ class Plata(Provider):
                 except (KeyError, IndexError, UnicodeDecodeError) as exc:
                     raise LayoutChanged("plata: Empresa account without a name") from exc
                 amount = _money(body[field][0]) if field in body else Decimal("0.00")
+                principals += amount
+                interest_field, tax_field = _PYME_ACCRUED.get(wrap, (None, None))
+                if interest_field in body:
+                    amount += _money(body[interest_field][0])
+                if tax_field in body:
+                    amount -= _money(body[tax_field][0])
                 balances.append(
                     Balance(
                         institution=self.id,
@@ -442,7 +453,7 @@ class Plata(Provider):
                 )
         if 2 in wrapper:  # the profile's total: the accounts must add up to it
             total = _money(wrapper[2][0])
-            found = sum((b.amount for b in balances), Decimal("0.00"))
+            found = principals  # interest and tax are not in the total
             if found != total:
                 raise LayoutChanged(
                     f"plata: Empresa accounts add up to {found}, but Plata's total is {total}"
